@@ -60,7 +60,7 @@ if __name__ == "__main__":
 
     controller: Optional[MosfetPulseController] = None
     try:
-        controller = MosfetPulseController(pin=18)
+        controller = MosfetPulseController(pin=17)
         controller.run(int(sys.argv[1]) if len(sys.argv) > 1 else 1, duration_seconds=1.0)
     except (GPIOZeroError, RuntimeError, ValueError) as exc:
         print(f"Error: {exc}")
