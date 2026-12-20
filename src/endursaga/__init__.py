@@ -7,7 +7,7 @@ from typing import Callable, Optional, Sequence
 
 from gpiozero.exc import GPIOZeroError
 
-from endursaga.camera_capture import CameraProtocol, capture_image
+from endursaga.camera_capture import CameraProtocol, capture_image, create_camera
 from endursaga.dice_vision import OrbDieRecognizer, SUPPORTED_SIDES
 from endursaga.mosfet_pulse import GPIOOutput, MosfetPulseController
 
@@ -18,6 +18,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run dice fairness trials")
     parser.add_argument("iterations", type=int, help="Number of trials to run")
     parser.add_argument("--output-dir", default="captures", help="Directory for captured images")
+    parser.add_argument(
+        "--camera",
+        choices=("picamera", "usb"),
+        default="picamera",
+        help="Camera backend to use",
+    )
+    parser.add_argument(
+        "--device-index",
+        type=int,
+        default=0,
+        help="USB camera device index (default: 0)",
+    )
     parser.add_argument("--pulse-seconds", type=float, default=1.0, help="Duration of each GPIO pulse")
     parser.add_argument("--settle-seconds", type=float, default=1.0, help="Delay between the pulse and image capture")
     parser.add_argument(
@@ -148,6 +160,8 @@ def main(
         evaluator = recognizer.evaluate
 
     try:
+        if camera is None:
+            camera = create_camera(parsed_args.camera, parsed_args.device_index)
         results = run_trials(
             iterations=parsed_args.iterations,
             evaluator=evaluator,

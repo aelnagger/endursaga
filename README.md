@@ -37,3 +37,10 @@ uv run endursaga 100 --sides 20 --templates-dir templates
 ```
 
 ORB compares grayscale visual features rather than reading text. It is intended as a starting point for consistently printed labels; validate it against the actual die images and treat ambiguous matches as unrecognized.
+
+By default, the application uses the Raspberry Pi camera. To capture with a USB webcam such as the NexiGo N930AF, select the USB backend and, if needed, set its device index:
+
+```sh
+uv run endursaga-capture captures --camera usb --device-index 0
+uv run endursaga 100 --camera usb --device-index 0
+```

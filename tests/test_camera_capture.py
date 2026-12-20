@@ -2,9 +2,9 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from endursaga.camera_capture import capture_image, main
+from endursaga.camera_capture import OpenCVCamera, capture_image, main
 
 
 class FakeCamera:
@@ -66,6 +66,53 @@ class CameraCaptureTests(unittest.TestCase):
             self.assertTrue(image_path.exists())
             self.assertEqual(image_path.name, "capture.jpg")
             self.assertEqual(image_path.read_bytes(), b"picamzero")
+
+    def test_usb_camera_captures_and_releases_selected_device(self):
+        frame = object()
+        capture = Mock()
+        capture.isOpened.return_value = True
+        capture.read.return_value = (True, frame)
+
+        def write_image(output_path, captured_frame):
+            self.assertIs(captured_frame, frame)
+            Path(output_path).write_bytes(b"usb-image")
+            return True
+
+        fake_cv2 = types.SimpleNamespace(
+            VideoCapture=Mock(return_value=capture),
+            imwrite=Mock(side_effect=write_image),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.dict("sys.modules", {"cv2": fake_cv2}):
+                image_path = capture_image(tmpdir, camera=OpenCVCamera(device_index=2))
+            self.assertEqual(image_path.read_bytes(), b"usb-image")
+
+        fake_cv2.VideoCapture.assert_called_once_with(2)
+        capture.release.assert_called_once_with()
+
+    def test_usb_camera_reports_failure_to_open_device(self):
+        capture = Mock()
+        capture.isOpened.return_value = False
+        fake_cv2 = types.SimpleNamespace(VideoCapture=Mock(return_value=capture))
+
+        with patch.dict("sys.modules", {"cv2": fake_cv2}):
+            with self.assertRaisesRegex(RuntimeError, "Could not open USB camera device 0"):
+                OpenCVCamera().capture("unused.jpg")
+
+        capture.release.assert_called_once_with()
+
+    def test_main_accepts_usb_camera_options(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_camera = OpenCVCamera(device_index=1)
+            with patch("endursaga.camera_capture.create_camera", return_value=fake_camera) as create_camera:
+                with patch("endursaga.camera_capture.capture_image") as capture:
+                    capture.return_value = Path(tmpdir) / "usb.jpg"
+                    exit_code = main([tmpdir, "--camera", "usb", "--device-index", "1"])
+
+        self.assertEqual(exit_code, 0)
+        create_camera.assert_called_once_with("usb", 1)
+        capture.assert_called_once_with(tmpdir, filename="capture.jpg", camera=fake_camera)
 
 
 if __name__ == "__main__":

@@ -92,6 +92,31 @@ class TrialRunnerTests(unittest.TestCase):
         recognizer_class.assert_called_once()
         recognizer_class.return_value.evaluate.assert_called_once()
 
+    @patch("endursaga.create_camera")
+    @patch("endursaga.OrbDieRecognizer")
+    @patch("endursaga.MosfetPulseController")
+    def test_main_selects_usb_camera_device(self, controller_class, recognizer_class, create_camera):
+        recognizer_class.return_value.evaluate.return_value = 6
+        create_camera.return_value = FakeCamera([])
+        with tempfile.TemporaryDirectory() as output_dir:
+            result = main(
+                [
+                    "1",
+                    "--output-dir",
+                    output_dir,
+                    "--camera",
+                    "usb",
+                    "--device-index",
+                    "2",
+                    "--settle-seconds",
+                    "0",
+                ],
+                gpio_driver=Mock(),
+            )
+
+        self.assertEqual(result, 0)
+        create_camera.assert_called_once_with("usb", 2)
+
 
 if __name__ == "__main__":
     unittest.main()
