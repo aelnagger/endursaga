@@ -108,6 +108,8 @@ class TrialRunnerTests(unittest.TestCase):
                     "usb",
                     "--device-index",
                     "2",
+                    "--warmup-frames",
+                    "30",
                     "--settle-seconds",
                     "0",
                 ],
@@ -115,7 +117,7 @@ class TrialRunnerTests(unittest.TestCase):
             )
 
         self.assertEqual(result, 0)
-        create_camera.assert_called_once_with("usb", 2)
+        create_camera.assert_called_once_with("usb", 2, warmup_frames=30)
 
 
 if __name__ == "__main__":

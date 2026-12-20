@@ -23,8 +23,20 @@ class PicameraZeroCamera:
 
 
 class OpenCVCamera:
-    def __init__(self, device_index: int = 0) -> None:
+    def __init__(
+        self,
+        device_index: int = 0,
+        width: int = 1920,
+        height: int = 1080,
+        warmup_frames: int = 0,
+    ) -> None:
+        if warmup_frames < 0:
+            raise ValueError("warmup_frames must be greater than or equal to 0")
+
         self.device_index = device_index
+        self.width = width
+        self.height = height
+        self.warmup_frames = warmup_frames
 
     def capture(self, output_path: str) -> None:
         try:
@@ -37,18 +49,36 @@ class OpenCVCamera:
             if not camera.isOpened():
                 raise RuntimeError(f"Could not open USB camera device {self.device_index}")
 
+            camera.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            camera.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+
+            for _ in range(self.warmup_frames):
+                warmed_up, _ = camera.read()
+                if not warmed_up:
+                    raise RuntimeError(f"Could not warm up USB camera device {self.device_index}")
+
             captured, frame = camera.read()
             if not captured:
                 raise RuntimeError(f"Could not capture a frame from USB camera device {self.device_index}")
+            actual_height, actual_width = frame.shape[:2]
+            if (actual_width, actual_height) != (self.width, self.height):
+                raise RuntimeError(
+                    f"USB camera device {self.device_index} returned {actual_width}x{actual_height}; "
+                    f"requested {self.width}x{self.height}"
+                )
             if not cv2.imwrite(output_path, frame):
                 raise RuntimeError(f"Could not save captured image to {output_path}")
         finally:
             camera.release()
 
 
-def create_camera(camera_type: Literal["picamera", "usb"] = "picamera", device_index: int = 0) -> CameraProtocol:
+def create_camera(
+    camera_type: Literal["picamera", "usb"] = "picamera",
+    device_index: int = 0,
+    warmup_frames: int = 0,
+) -> CameraProtocol:
     if camera_type == "usb":
-        return OpenCVCamera(device_index=device_index)
+        return OpenCVCamera(device_index=device_index, warmup_frames=warmup_frames)
     if camera_type == "picamera":
         try:
             import picamzero
@@ -91,6 +121,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="USB camera device index (default: 0)",
     )
+    parser.add_argument(
+        "--warmup-frames",
+        type=int,
+        default=0,
+        help="USB camera frames to discard before capture (lets auto exposure settle)",
+    )
     return parser
 
 
@@ -100,7 +136,11 @@ def main(args: Optional[Sequence[str]] = None, camera: Optional[CameraProtocol] 
 
     try:
         if camera is None:
-            camera = create_camera(parsed_args.camera, parsed_args.device_index)
+            camera = create_camera(
+                parsed_args.camera,
+                parsed_args.device_index,
+                warmup_frames=parsed_args.warmup_frames,
+            )
         image_path = capture_image(parsed_args.output_dir, filename=parsed_args.filename, camera=camera)
     except (RuntimeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

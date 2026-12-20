@@ -2,7 +2,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from endursaga.camera_capture import OpenCVCamera, capture_image, main
 
@@ -68,7 +68,7 @@ class CameraCaptureTests(unittest.TestCase):
             self.assertEqual(image_path.read_bytes(), b"picamzero")
 
     def test_usb_camera_captures_and_releases_selected_device(self):
-        frame = object()
+        frame = types.SimpleNamespace(shape=(1080, 1920, 3))
         capture = Mock()
         capture.isOpened.return_value = True
         capture.read.return_value = (True, frame)
@@ -79,6 +79,8 @@ class CameraCaptureTests(unittest.TestCase):
             return True
 
         fake_cv2 = types.SimpleNamespace(
+            CAP_PROP_FRAME_WIDTH=3,
+            CAP_PROP_FRAME_HEIGHT=4,
             VideoCapture=Mock(return_value=capture),
             imwrite=Mock(side_effect=write_image),
         )
@@ -89,6 +91,55 @@ class CameraCaptureTests(unittest.TestCase):
             self.assertEqual(image_path.read_bytes(), b"usb-image")
 
         fake_cv2.VideoCapture.assert_called_once_with(2)
+        self.assertEqual(
+            capture.set.call_args_list,
+            [call(fake_cv2.CAP_PROP_FRAME_WIDTH, 1920), call(fake_cv2.CAP_PROP_FRAME_HEIGHT, 1080)],
+        )
+        capture.release.assert_called_once_with()
+
+    def test_usb_camera_discards_warmup_frames_before_saving(self):
+        warmup_frame = types.SimpleNamespace(shape=(1080, 1920, 3))
+        captured_frame = types.SimpleNamespace(shape=(1080, 1920, 3))
+        capture = Mock()
+        capture.isOpened.return_value = True
+        capture.read.side_effect = [
+            (True, warmup_frame),
+            (True, warmup_frame),
+            (True, captured_frame),
+        ]
+        fake_cv2 = types.SimpleNamespace(
+            CAP_PROP_FRAME_WIDTH=3,
+            CAP_PROP_FRAME_HEIGHT=4,
+            VideoCapture=Mock(return_value=capture),
+            imwrite=Mock(return_value=True),
+        )
+
+        with patch.dict("sys.modules", {"cv2": fake_cv2}):
+            OpenCVCamera(warmup_frames=2).capture("unused.jpg")
+
+        self.assertEqual(capture.read.call_count, 3)
+        fake_cv2.imwrite.assert_called_once_with("unused.jpg", captured_frame)
+        capture.release.assert_called_once_with()
+
+    def test_usb_camera_reports_when_requested_resolution_is_unavailable(self):
+        frame = types.SimpleNamespace(shape=(480, 640, 3))
+        capture = Mock()
+        capture.isOpened.return_value = True
+        capture.read.return_value = (True, frame)
+        fake_cv2 = types.SimpleNamespace(
+            CAP_PROP_FRAME_WIDTH=3,
+            CAP_PROP_FRAME_HEIGHT=4,
+            VideoCapture=Mock(return_value=capture),
+            imwrite=Mock(),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_path = str(Path(tmpdir) / "unused.jpg")
+            with patch.dict("sys.modules", {"cv2": fake_cv2}):
+                with self.assertRaisesRegex(RuntimeError, "returned 640x480; requested 1920x1080"):
+                    OpenCVCamera().capture(output_path)
+
+        fake_cv2.imwrite.assert_not_called()
         capture.release.assert_called_once_with()
 
     def test_usb_camera_reports_failure_to_open_device(self):
@@ -108,10 +159,20 @@ class CameraCaptureTests(unittest.TestCase):
             with patch("endursaga.camera_capture.create_camera", return_value=fake_camera) as create_camera:
                 with patch("endursaga.camera_capture.capture_image") as capture:
                     capture.return_value = Path(tmpdir) / "usb.jpg"
-                    exit_code = main([tmpdir, "--camera", "usb", "--device-index", "1"])
+                    exit_code = main(
+                        [
+                            tmpdir,
+                            "--camera",
+                            "usb",
+                            "--device-index",
+                            "1",
+                            "--warmup-frames",
+                            "45",
+                        ]
+                    )
 
         self.assertEqual(exit_code, 0)
-        create_camera.assert_called_once_with("usb", 1)
+        create_camera.assert_called_once_with("usb", 1, warmup_frames=45)
         capture.assert_called_once_with(tmpdir, filename="capture.jpg", camera=fake_camera)
 
 

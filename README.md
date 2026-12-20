@@ -41,6 +41,8 @@ ORB compares grayscale visual features rather than reading text. It is intended 
 By default, the application uses the Raspberry Pi camera. To capture with a USB webcam such as the NexiGo N930AF, select the USB backend and, if needed, set its device index:
 
 ```sh
-uv run endursaga-capture captures --camera usb --device-index 0
-uv run endursaga 100 --camera usb --device-index 0
+uv run endursaga-capture captures --camera usb --device-index 0 --warmup-frames 45
+uv run endursaga 100 --camera usb --device-index 0 --warmup-frames 45
 ```
+
+The USB backend requests 1920x1080 and reports an error if the camera returns a different resolution. `--warmup-frames` discards frames before each capture to allow automatic exposure to settle; it defaults to 0.

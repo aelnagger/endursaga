@@ -30,6 +30,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="USB camera device index (default: 0)",
     )
+    parser.add_argument(
+        "--warmup-frames",
+        type=int,
+        default=0,
+        help="USB camera frames to discard before capture (lets auto exposure settle)",
+    )
     parser.add_argument("--pulse-seconds", type=float, default=1.0, help="Duration of each GPIO pulse")
     parser.add_argument("--settle-seconds", type=float, default=1.0, help="Delay between the pulse and image capture")
     parser.add_argument(
@@ -161,7 +167,11 @@ def main(
 
     try:
         if camera is None:
-            camera = create_camera(parsed_args.camera, parsed_args.device_index)
+            camera = create_camera(
+                parsed_args.camera,
+                parsed_args.device_index,
+                warmup_frames=parsed_args.warmup_frames,
+            )
         results = run_trials(
             iterations=parsed_args.iterations,
             evaluator=evaluator,
