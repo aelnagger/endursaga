@@ -46,3 +46,9 @@ uv run endursaga 100 --camera usb --device-index 0 --warmup-frames 45
 ```
 
 The USB backend requests 1920x1080 and reports an error if the camera returns a different resolution. `--warmup-frames` discards frames before each capture to allow automatic exposure to settle; it defaults to 0.
+
+Capture labeled templates interactively by entering the visible face label before each shot. Samples are saved as `templates/<face>/sample-NNN.jpg` without replacing existing files; enter `q` to finish:
+
+```sh
+uv run endursaga-template-capture --sides 20 --camera usb --device-index 0 --warmup-frames 45
+```
