@@ -74,3 +74,17 @@ uv run endursaga-validate-templates --templates-dir templates/d6 --sides 6
 ```
 
 Validation requires at least two images per face. Each image is tested against that face's other samples, so it is never scored against itself.
+
+## Remote template capture
+
+To roll, review each photo on another device, and label the face that actually landed, start the web capture app on the Raspberry Pi:
+
+```sh
+uv run endursaga-template-web --camera usb --device-index 0 --warmup-frames 45 --pulse-seconds 1 --settle-seconds 1
+```
+
+On the other device, open `http://<raspberry-pi-ip>:8000` on the same trusted local network and enter the access token printed by the server. To find the Pi's local IP, run `hostname -I` on it. In the app, select an existing die profile or choose **Create a new die…**, then select its number of sides and click **Use this die**. Press **Roll and capture**, review the photo, then choose the face that landed; the sample is saved under `templates/<die-name>/<face>/`. You can discard a photo instead of labeling it. Click a face in **Saved samples** to view the images already collected for that face.
+
+For unattended startup defaults, `--die-name` and `--sides` can optionally preselect a profile; otherwise choose both in the web app.
+
+The server binds to all network interfaces by default and uses unencrypted HTTP. The random access token protects capture and labeling endpoints; use this only on a trusted LAN and do not expose or port-forward it to the internet. Stop the server with Ctrl+C.

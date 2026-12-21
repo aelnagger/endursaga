@@ -66,6 +66,7 @@ class TemplateCaptureTests(unittest.TestCase):
                 camera=camera,
                 input_fn=lambda _: next(responses),
                 output_fn=output.append,
+                gpio_driver=Mock(),
             )
 
         self.assertEqual(captured_count, 0)

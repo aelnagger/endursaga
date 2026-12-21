@@ -18,6 +18,7 @@ dependencies = [
 endursaga = "endursaga:main"
 endursaga-capture = "endursaga.camera_capture:main"
 endursaga-template-capture = "endursaga.template_capture:main"
+endursaga-template-web = "endursaga.template_web:main"
 endursaga-validate-templates = "endursaga.template_validation:main"
 
 [build-system]
