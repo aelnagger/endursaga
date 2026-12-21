@@ -1,5 +1,7 @@
+import argparse
+import sys
 import time
-from typing import Optional, Protocol
+from typing import Optional, Protocol, Sequence
 
 from gpiozero import OutputDevice
 from gpiozero.exc import GPIOZeroError
@@ -55,16 +57,38 @@ class MosfetPulseController:
             self.pulse_once(duration_seconds=duration_seconds, off_duration_seconds=off_duration_seconds)
 
 
-if __name__ == "__main__":
-    import sys
+def main(args: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Pulse the die roller MOSFET")
+    parser.add_argument(
+        "pulse_count",
+        nargs="?",
+        type=int,
+        default=1,
+        help="Number of pulses to emit (default: 1)",
+    )
+    parser.add_argument(
+        "--duration-seconds",
+        type=float,
+        default=1.0,
+        help="Duration of each pulse in seconds; supports fractional values (default: 1.0)",
+    )
+    parsed_args = parser.parse_args(list(args) if args is not None else None)
 
     controller: Optional[MosfetPulseController] = None
     try:
         controller = MosfetPulseController(pin="GPIO17")
-        controller.run(int(sys.argv[1]) if len(sys.argv) > 1 else 1, duration_seconds=1.0)
+        controller.run(
+            parsed_args.pulse_count,
+            duration_seconds=parsed_args.duration_seconds,
+        )
     except (GPIOZeroError, RuntimeError, ValueError) as exc:
-        print(f"Error: {exc}")
-        sys.exit(1)
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     finally:
         if controller is not None:
             controller.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

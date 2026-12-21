@@ -1,10 +1,27 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from endursaga.mosfet_pulse import MosfetPulseController
+from endursaga.mosfet_pulse import MosfetPulseController, main
 
 
 class MosfetPulseControllerTests(unittest.TestCase):
+    @patch("endursaga.mosfet_pulse.MosfetPulseController")
+    def test_module_cli_uses_fractional_pulse_duration(self, controller_class):
+        result = main(["2", "--duration-seconds", "0.25"])
+
+        self.assertEqual(result, 0)
+        controller_class.assert_called_once_with(pin="GPIO17")
+        controller_class.return_value.run.assert_called_once_with(2, duration_seconds=0.25)
+        controller_class.return_value.close.assert_called_once_with()
+
+    @patch("endursaga.mosfet_pulse.MosfetPulseController")
+    def test_module_cli_defaults_to_one_one_second_pulse(self, controller_class):
+        result = main([])
+
+        self.assertEqual(result, 0)
+        controller_class.return_value.run.assert_called_once_with(1, duration_seconds=1.0)
+        controller_class.return_value.close.assert_called_once_with()
+
     def test_pulse_once_turns_pin_on_and_then_off(self):
         gpio = Mock()
         controller = MosfetPulseController(gpio_driver=gpio, pin=18)

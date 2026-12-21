@@ -17,6 +17,16 @@ Application for testing the fairness of my dice using a roller.
   * Repeat for a set number of trials
   * Once we have completed our number of trials, generate a histogram of die states, and perform a basic statistical analysis of fairness.
 
+# Direct MOSFET pulse
+
+Run the MOSFET pulse command. The optional positional argument is the number of pulses (default 1), and `--duration-seconds` sets each pulse duration, including fractional seconds:
+
+```sh
+uv run endursaga-mosfet-pulse 1 --duration-seconds 0.25
+```
+
+The command uses GPIO17. The Python module can also be run directly with `uv run python -m endursaga.mosfet_pulse`, but Python may display a `runpy` warning because the package imports the module during initialization.
+
 # ORB face templates
 
 The default evaluator uses OpenCV ORB feature matching. Put clear, tightly framed sample images into one subdirectory per face label. Include several samples for different rotations and lighting when available.
