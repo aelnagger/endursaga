@@ -58,10 +58,10 @@ uv run endursaga 100 --camera usb --device-index 0 --warmup-frames 45
 
 The USB backend requests 1920x1080 and reports an error if the camera returns a different resolution. `--warmup-frames` discards frames before each capture to allow automatic exposure to settle; it defaults to 0.
 
-Capture labeled templates interactively by entering the visible face label before each shot. Each capture session requires a die name and saves samples as `templates/<die-name>/<face>/sample-NNN.jpg` without replacing existing files; enter `q` to finish:
+Capture labeled templates interactively by pressing Enter to pulse the MOSFET and take a photo. After the photo, enter the face that actually landed; the image is then saved under `templates/<die-name>/<face>/sample-NNN.jpg` without replacing existing files. The MOSFET pulses for one second, then the die is given one second to settle before the photo; adjust these intervals with `--pulse-seconds` and `--settle-seconds`. Enter `q` at the ready prompt to quit, or at the face prompt to discard the current unlabeled photo and quit:
 
 ```sh
-uv run endursaga-template-capture --die-name d20 --sides 20 --camera usb --device-index 0 --warmup-frames 45
+uv run endursaga-template-capture --die-name d20 --sides 20 --camera usb --device-index 0 --warmup-frames 45 --pulse-seconds 1 --settle-seconds 1
 ```
 
 Capture additional independently oriented examples for each face, then measure ORB recognition with leave-one-out validation:
