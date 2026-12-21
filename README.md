@@ -23,17 +23,28 @@ The default evaluator uses OpenCV ORB feature matching. Put clear, tightly frame
 
 ```text
 templates/
-  1/sample-01.png
-  1/sample-02.png
-  2/sample-01.png
-  ...
-  20/sample-01.png
+  d4/
+    1/sample-001.jpg
+    1/sample-002.jpg
+    2/sample-001.jpg
+    ...
+    4/sample-001.jpg
+  d6/
+    1/sample-001.jpg
+    ...
+    6/sample-001.jpg
+  d20/
+    1/sample-001.jpg
+    1/sample-002.jpg
+    2/sample-001.jpg
+    ...
+    20/sample-001.jpg
 ```
 
 Every label for the selected die must have at least one usable template. The CLI supports d4, d6, d8, d10, d12, and d20; use `--sides 20` for a d20. A d10 labeled 0-9 also needs `--first-face 0`.
 
 ```sh
-uv run endursaga 100 --sides 20 --templates-dir templates
+uv run endursaga 100 --sides 20 --templates-dir templates/d20
 ```
 
 ORB compares grayscale visual features rather than reading text. It is intended as a starting point for consistently printed labels; validate it against the actual die images and treat ambiguous matches as unrecognized.
@@ -47,8 +58,19 @@ uv run endursaga 100 --camera usb --device-index 0 --warmup-frames 45
 
 The USB backend requests 1920x1080 and reports an error if the camera returns a different resolution. `--warmup-frames` discards frames before each capture to allow automatic exposure to settle; it defaults to 0.
 
-Capture labeled templates interactively by entering the visible face label before each shot. Samples are saved as `templates/<face>/sample-NNN.jpg` without replacing existing files; enter `q` to finish:
+Capture labeled templates interactively by entering the visible face label before each shot. Each capture session requires a die name and saves samples as `templates/<die-name>/<face>/sample-NNN.jpg` without replacing existing files; enter `q` to finish:
 
 ```sh
-uv run endursaga-template-capture --sides 20 --camera usb --device-index 0 --warmup-frames 45
+uv run endursaga-template-capture --die-name d20 --sides 20 --camera usb --device-index 0 --warmup-frames 45
 ```
+
+Capture additional independently oriented examples for each face, then measure ORB recognition with leave-one-out validation:
+
+```sh
+uv run endursaga-template-capture --die-name d4 --sides 4 --camera usb --device-index 0 --warmup-frames 45
+uv run endursaga-validate-templates --templates-dir templates/d4 --sides 4
+uv run endursaga-template-capture --die-name d6 --sides 6 --camera usb --device-index 0 --warmup-frames 45
+uv run endursaga-validate-templates --templates-dir templates/d6 --sides 6
+```
+
+Validation requires at least two images per face. Each image is tested against that face's other samples, so it is never scored against itself.

@@ -9,7 +9,8 @@ from endursaga.dice_vision import SUPPORTED_SIDES
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Capture labeled die-face templates")
-    parser.add_argument("--templates-dir", default="templates", help="Directory for labeled face templates")
+    parser.add_argument("--templates-dir", default="templates", help="Root directory for die template sets")
+    parser.add_argument("--die-name", required=True, help="Name used for this die's template directory")
     parser.add_argument(
         "--sides",
         type=int,
@@ -52,8 +53,21 @@ def _next_sample_filename(face_directory: Path) -> str:
     return f"sample-{sample_number:03d}.jpg"
 
 
+def _validate_die_name(die_name: str) -> None:
+    if (
+        not die_name
+        or die_name in (".", "..")
+        or die_name != die_name.strip()
+        or "/" in die_name
+        or "\\" in die_name
+        or "\0" in die_name
+    ):
+        raise ValueError("die_name must be a non-empty directory name without path separators")
+
+
 def capture_templates(
     templates_dir: str,
+    die_name: str,
     sides: int,
     first_face: int,
     camera: CameraProtocol,
@@ -64,10 +78,11 @@ def capture_templates(
         raise ValueError(f"sides must be one of {SUPPORTED_SIDES}")
     if first_face not in (0, 1):
         raise ValueError("first_face must be 0 or 1")
+    _validate_die_name(die_name)
 
     read_input = input_fn or input
     write_output = output_fn or print
-    template_root = Path(templates_dir).expanduser().resolve()
+    template_root = (Path(templates_dir).expanduser() / die_name).resolve()
     valid_faces = range(first_face, first_face + sides)
     captured_count = 0
 
@@ -116,6 +131,7 @@ def main(
             )
         capture_templates(
             templates_dir=parsed_args.templates_dir,
+            die_name=parsed_args.die_name,
             sides=parsed_args.sides,
             first_face=parsed_args.first_face,
             camera=camera,

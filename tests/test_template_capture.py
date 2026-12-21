@@ -20,7 +20,8 @@ class TemplateCaptureTests(unittest.TestCase):
     def test_captures_samples_under_labels_without_overwriting(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             templates_dir = Path(tmpdir) / "templates"
-            existing_sample = templates_dir / "7" / "sample-001.jpg"
+            die_directory = templates_dir / "d20-green"
+            existing_sample = die_directory / "7" / "sample-001.jpg"
             existing_sample.parent.mkdir(parents=True)
             existing_sample.write_bytes(b"existing-image")
             camera = FakeCamera()
@@ -29,6 +30,7 @@ class TemplateCaptureTests(unittest.TestCase):
 
             captured_count = capture_templates(
                 str(templates_dir),
+                die_name="d20-green",
                 sides=20,
                 first_face=1,
                 camera=camera,
@@ -42,8 +44,8 @@ class TemplateCaptureTests(unittest.TestCase):
         self.assertEqual(
             camera.saved_paths,
             [
-                templates_dir / "7" / "sample-002.jpg",
-                templates_dir / "2" / "sample-001.jpg",
+                die_directory / "7" / "sample-002.jpg",
+                die_directory / "2" / "sample-001.jpg",
             ],
         )
         self.assertEqual(len(output), 3)
@@ -56,6 +58,7 @@ class TemplateCaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             captured_count = capture_templates(
                 tmpdir,
+                die_name="d20",
                 sides=20,
                 first_face=1,
                 camera=camera,
@@ -76,6 +79,8 @@ class TemplateCaptureTests(unittest.TestCase):
                 [
                     "--camera",
                     "usb",
+                    "--die-name",
+                    "d6",
                     "--device-index",
                     "1",
                     "--warmup-frames",
@@ -87,6 +92,18 @@ class TemplateCaptureTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         create_camera.assert_called_once_with("usb", 1, warmup_frames=45)
+
+    def test_rejects_die_name_that_is_not_a_directory_name(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaisesRegex(ValueError, "directory name"):
+                capture_templates(
+                    tmpdir,
+                    die_name="../other-die",
+                    sides=4,
+                    first_face=1,
+                    camera=FakeCamera(),
+                    input_fn=lambda _: "q",
+                )
 
 
 if __name__ == "__main__":
