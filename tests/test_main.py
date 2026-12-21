@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from endursaga import analyze_results, main, run_trials
 
@@ -34,6 +34,10 @@ class TrialRunnerTests(unittest.TestCase):
 
         self.assertEqual(results, {1: 4, 2: 4})
         self.assertEqual(events, ["pulse", "pause", "capture", "evaluate"] * 2)
+        self.assertEqual(
+            controller_class.return_value.pulse_once.call_args_list,
+            [call(duration_seconds=0.25), call(duration_seconds=0.25)],
+        )
         self.assertEqual(evaluator.call_args_list[0].args[0].name, "trial_0001.jpg")
         self.assertEqual(evaluator.call_args_list[1].args[0].name, "trial_0002.jpg")
         controller_class.return_value.close.assert_called_once_with()

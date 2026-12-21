@@ -10,19 +10,19 @@ Application for testing the fairness of my dice using a roller.
 
 # What are we doing?
 
-  * Using the mosfet, run the rumble plate for 1 second.
+  * Using the mosfet, run the rumble plate for 0.25 seconds by default.
   * Wait for the die to settle.
   * Capture an image of the die.
   * Record the result.
   * Repeat for a set number of trials
   * Once we have completed our number of trials, generate a histogram of die states, and perform a basic statistical analysis of fairness.
 
-# Direct MOSFET pulse
+# MOSFET pulse command
 
-Run the MOSFET pulse command. The optional positional argument is the number of pulses (default 1), and `--duration-seconds` sets each pulse duration, including fractional seconds:
+Run the MOSFET pulse command. The optional positional argument is the number of pulses (default 1); each pulse defaults to 0.25 seconds. Use `--duration-seconds` to override it:
 
 ```sh
-uv run endursaga-mosfet-pulse 1 --duration-seconds 0.25
+uv run endursaga-mosfet-pulse 1
 ```
 
 The command uses GPIO17. The Python module can also be run directly with `uv run python -m endursaga.mosfet_pulse`, but Python may display a `runpy` warning because the package imports the module during initialization.
@@ -68,10 +68,10 @@ uv run endursaga 100 --camera usb --device-index 0 --warmup-frames 45
 
 The USB backend requests 1920x1080 and reports an error if the camera returns a different resolution. `--warmup-frames` discards frames before each capture to allow automatic exposure to settle; it defaults to 0.
 
-Capture labeled templates interactively by pressing Enter to pulse the MOSFET and take a photo. After the photo, enter the face that actually landed; the image is then saved under `templates/<die-name>/<face>/sample-NNN.jpg` without replacing existing files. The MOSFET pulses for one second, then the die is given one second to settle before the photo; adjust these intervals with `--pulse-seconds` and `--settle-seconds`. Enter `q` at the ready prompt to quit, or at the face prompt to discard the current unlabeled photo and quit:
+Capture labeled templates interactively by pressing Enter to pulse the MOSFET and take a photo. After the photo, enter the face that actually landed; the image is then saved under `templates/<die-name>/<face>/sample-NNN.jpg` without replacing existing files. The MOSFET pulses for 0.25 seconds by default, then the die is given one second to settle before the photo; adjust these intervals with `--pulse-seconds` and `--settle-seconds`. Enter `q` at the ready prompt to quit, or at the face prompt to discard the current unlabeled photo and quit:
 
 ```sh
-uv run endursaga-template-capture --die-name d20 --sides 20 --camera usb --device-index 0 --warmup-frames 45 --pulse-seconds 1 --settle-seconds 1
+uv run endursaga-template-capture --die-name d20 --sides 20 --camera usb --device-index 0 --warmup-frames 45 --pulse-seconds 0.25 --settle-seconds 1
 ```
 
 Capture additional independently oriented examples for each face, then measure ORB recognition with leave-one-out validation:
@@ -90,7 +90,7 @@ Validation requires at least two images per face. Each image is tested against t
 To roll, review each photo on another device, and label the face that actually landed, start the web capture app on the Raspberry Pi:
 
 ```sh
-uv run endursaga-template-web --camera usb --device-index 0 --warmup-frames 45 --pulse-seconds 1 --settle-seconds 1
+uv run endursaga-template-web --camera usb --device-index 0 --warmup-frames 45 --pulse-seconds 0.25 --settle-seconds 1
 ```
 
 On the other device, open `http://<raspberry-pi-ip>:8000` on the same trusted local network and enter the access token printed by the server. To find the Pi's local IP, run `hostname -I` on it. In the app, select an existing die profile or choose **Create a new die…**, then select its number of sides and click **Use this die**. Press **Roll and capture**, review the photo, then choose the face that landed; the sample is saved under `templates/<die-name>/<face>/`. You can discard a photo instead of labeling it. Click a face in **Saved samples** to view the images already collected for that face.

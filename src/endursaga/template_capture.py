@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="USB camera frames to discard before each capture",
     )
-    parser.add_argument("--pulse-seconds", type=float, default=1.0, help="Duration of each GPIO pulse")
+    parser.add_argument("--pulse-seconds", type=float, default=0.25, help="Duration of each GPIO pulse")
     parser.add_argument(
         "--settle-seconds",
         type=float,
@@ -86,7 +86,7 @@ def capture_templates(
     input_fn: Optional[Callable[[str], str]] = None,
     output_fn: Optional[Callable[[str], None]] = None,
     gpio_driver: Optional[GPIOOutput] = None,
-    pulse_seconds: float = 1.0,
+    pulse_seconds: float = 0.25,
     settle_seconds: float = 1.0,
     pause: Optional[Callable[[float], None]] = None,
 ) -> int:

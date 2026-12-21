@@ -19,7 +19,7 @@ class MosfetPulseControllerTests(unittest.TestCase):
         result = main([])
 
         self.assertEqual(result, 0)
-        controller_class.return_value.run.assert_called_once_with(1, duration_seconds=1.0)
+        controller_class.return_value.run.assert_called_once_with(1, duration_seconds=0.25)
         controller_class.return_value.close.assert_called_once_with()
 
     def test_pulse_once_turns_pin_on_and_then_off(self):

@@ -36,7 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="USB camera frames to discard before capture (lets auto exposure settle)",
     )
-    parser.add_argument("--pulse-seconds", type=float, default=1.0, help="Duration of each GPIO pulse")
+    parser.add_argument("--pulse-seconds", type=float, default=0.25, help="Duration of each GPIO pulse")
     parser.add_argument("--settle-seconds", type=float, default=1.0, help="Delay between the pulse and image capture")
     parser.add_argument(
         "--evaluator",
@@ -71,7 +71,7 @@ def run_trials(
     output_dir: str = "captures",
     camera: Optional[CameraProtocol] = None,
     gpio_driver: Optional[GPIOOutput] = None,
-    pulse_seconds: float = 1.0,
+    pulse_seconds: float = 0.25,
     settle_seconds: float = 1.0,
     sides: int = 6,
     first_face: int = 1,

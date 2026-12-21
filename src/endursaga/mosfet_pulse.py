@@ -69,8 +69,8 @@ def main(args: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--duration-seconds",
         type=float,
-        default=1.0,
-        help="Duration of each pulse in seconds; supports fractional values (default: 1.0)",
+        default=0.25,
+        help="Duration of each pulse in seconds; supports fractional values (default: 0.25)",
     )
     parsed_args = parser.parse_args(list(args) if args is not None else None)
 
