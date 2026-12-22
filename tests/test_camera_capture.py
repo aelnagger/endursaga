@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from endursaga.camera_capture import OpenCVCamera, capture_image, main
+from endursaga.camera_capture import OpenCVCamera, PicameraZeroCamera, capture_image, main
 
 
 class FakeCamera:
@@ -115,11 +115,19 @@ class CameraCaptureTests(unittest.TestCase):
         )
 
         with patch.dict("sys.modules", {"cv2": fake_cv2}):
-            OpenCVCamera(warmup_frames=2).capture("unused.jpg")
+            OpenCVCamera().capture("unused.jpg", warmup_frames=2)
 
         self.assertEqual(capture.read.call_count, 3)
         fake_cv2.imwrite.assert_called_once_with("unused.jpg", captured_frame)
         capture.release.assert_called_once_with()
+
+    def test_picamera_rejects_usb_only_warmup_setting(self):
+        camera = Mock()
+
+        with self.assertRaisesRegex(ValueError, "only supported by the USB camera"):
+            PicameraZeroCamera(camera).capture("unused.jpg", warmup_frames=2)
+
+        camera.capture.assert_not_called()
 
     def test_usb_camera_reports_when_requested_resolution_is_unavailable(self):
         frame = types.SimpleNamespace(shape=(480, 640, 3))

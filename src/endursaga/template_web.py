@@ -3,7 +3,6 @@ import json
 import mimetypes
 import secrets
 import sys
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +13,13 @@ from uuid import uuid4
 
 from gpiozero.exc import GPIOZeroError
 
-from endursaga.camera_capture import CameraProtocol, capture_image, create_camera
+from endursaga.camera_capture import (
+    CameraProtocol,
+    OpenCVCamera,
+    PicameraZeroCamera,
+    capture_image,
+    create_camera,
+)
 from endursaga.dice_vision import IMAGE_SUFFIXES, SUPPORTED_SIDES
 from endursaga.mosfet_pulse import GPIOOutput, MosfetPulseController
 
@@ -37,6 +42,8 @@ _PAGE = """<!doctype html>
     #sample-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: .75rem; }
     #sample-gallery figure { margin: 0; }
     #sample-gallery img { width: 100%; height: auto; }
+    #pending-captures { display: flex; flex-wrap: wrap; gap: .5rem; }
+    #pending-captures button[aria-pressed="true"] { outline: 2px solid currentColor; }
   </style>
 </head>
 <body>
@@ -69,7 +76,19 @@ _PAGE = """<!doctype html>
     <button id="configure">Use this die</button>
   </section>
   <h2 id="active-profile" hidden></h2>
-  <button id="capture" disabled>Roll and capture</button>
+  <section id="batch-controls" hidden>
+    <h2>Capture a batch</h2>
+    <label>Number of rolls
+      <input id="roll-count" type="number" min="1" max="100" value="10">
+    </label>
+    <label>USB frames to wait before each photo
+      <input id="warmup-frames" type="number" min="0" max="300" value="0">
+    </label>
+    <button id="capture" disabled>Roll and capture batch</button>
+  </section>
+  <p id="batch-status" role="status"></p>
+  <h2 id="pending-title" hidden>Photos awaiting review</h2>
+  <div id="pending-captures"></div>
   <button id="discard" hidden>Discard photo</button>
   <img id="preview" alt="Captured die preview" hidden>
   <h2 id="label-title" hidden>Which face landed?</h2>
@@ -90,6 +109,12 @@ _PAGE = """<!doctype html>
     const sidesSelect = document.querySelector("#sides");
     const configureButton = document.querySelector("#configure");
     const activeProfile = document.querySelector("#active-profile");
+    const batchControls = document.querySelector("#batch-controls");
+    const rollCount = document.querySelector("#roll-count");
+    const warmupFrames = document.querySelector("#warmup-frames");
+    const batchStatus = document.querySelector("#batch-status");
+    const pendingTitle = document.querySelector("#pending-title");
+    const pendingCaptures = document.querySelector("#pending-captures");
     const countsTitle = document.querySelector("#counts-title");
     const gallery = document.querySelector("#gallery");
     const galleryTitle = document.querySelector("#gallery-title");
@@ -122,7 +147,6 @@ _PAGE = """<!doctype html>
       labelTitle.hidden = !id;
       discardButton.hidden = !id;
       faceButtons.replaceChildren();
-      captureButton.disabled = Boolean(id);
       if (!id) {
         preview.hidden = true;
         if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -136,6 +160,23 @@ _PAGE = """<!doctype html>
         faceButtons.append(button);
       }
       loadPreview(id);
+    }
+
+    function renderPendingQueue(ids) {
+      pendingCaptures.replaceChildren();
+      pendingTitle.hidden = ids.length === 0;
+      if (!ids.includes(captureId)) showPending(ids[0] || null);
+      for (const [index, id] of ids.entries()) {
+        const button = document.createElement("button");
+        button.textContent = `Review photo ${index + 1}`;
+        button.setAttribute("aria-pressed", String(id === captureId));
+        button.addEventListener("click", () => {
+          for (const item of pendingCaptures.children) item.setAttribute("aria-pressed", "false");
+          button.setAttribute("aria-pressed", "true");
+          showPending(id);
+        });
+        pendingCaptures.append(button);
+      }
     }
 
     function showConfiguration(state) {
@@ -155,13 +196,31 @@ _PAGE = """<!doctype html>
       newDieLabel.hidden = dieSelect.value !== "__new__";
       if (state.sides) sidesSelect.value = String(state.sides);
       faces = state.face_labels;
-      configureButton.disabled = Boolean(state.capture_id);
+      configureButton.disabled = Boolean(state.batch.running);
       activeProfile.hidden = !state.configured;
       activeProfile.textContent = state.configured
         ? `Active profile: ${state.die_name} (d${state.sides})`
         : "";
       countsTitle.hidden = !state.configured;
-      captureButton.disabled = !state.configured || Boolean(state.capture_id);
+      batchControls.hidden = !state.configured;
+      captureButton.disabled = !state.configured || Boolean(state.batch.running);
+      rollCount.disabled = Boolean(state.batch.running);
+      warmupFrames.disabled = Boolean(state.batch.running) || !state.supports_warmup_frames;
+      if (!state.supports_warmup_frames) {
+        warmupFrames.value = "0";
+      } else if (state.warmup_frames !== undefined && warmupFrames.dataset.initialized !== "true") {
+        warmupFrames.value = String(state.warmup_frames);
+        warmupFrames.dataset.initialized = "true";
+      }
+      batchStatus.textContent = state.batch.running
+        ? `Capturing ${state.batch.completed} of ${state.batch.requested} photo(s)…`
+        : state.batch.error
+          ? `Batch stopped after ${state.batch.completed} of ${state.batch.requested}: ${state.batch.error}`
+          : state.batch.requested
+            ? `Batch complete: ${state.batch.completed} photo(s) captured.`
+            : state.supports_warmup_frames
+              ? "Photos are saved for review after the batch."
+              : "Frame discard is available only with the USB camera backend.";
       const counts = document.querySelector("#counts");
       counts.replaceChildren();
       for (const face of faces) {
@@ -235,8 +294,8 @@ _PAGE = """<!doctype html>
     async function refreshState() {
       const state = await api("/api/state");
       showConfiguration(state);
-      showPending(state.capture_id);
-      captureButton.disabled = !state.configured || Boolean(state.capture_id);
+      renderPendingQueue(state.pending_captures);
+      return state;
     }
 
     async function connect() {
@@ -268,7 +327,6 @@ _PAGE = """<!doctype html>
           body: JSON.stringify({ capture_id: captureId, face })
         });
         statusText.textContent = `Saved face ${face}.`;
-        showPending(null);
         await refreshState();
         if (galleryFace === face) await viewFaceSamples(face);
       } catch (error) {
@@ -287,14 +345,33 @@ _PAGE = """<!doctype html>
     });
     captureButton.addEventListener("click", async () => {
       captureButton.disabled = true;
-      statusText.textContent = "Pulsing, waiting for the die to settle, and capturing…";
+      statusText.textContent = "Starting capture batch…";
       try {
-        const result = await api("/api/capture", { method: "POST" });
-        showPending(result.capture_id);
-        statusText.textContent = "Photo captured. Choose the face that landed.";
+        let state = await api("/api/batch-capture", {
+          method: "POST",
+          body: JSON.stringify({
+            count: Number(rollCount.value),
+            warmup_frames: Number(warmupFrames.value)
+          })
+        });
+        showConfiguration(state);
+        renderPendingQueue(state.pending_captures);
+        while (state.batch.running) {
+          statusText.textContent = `Batch capture: ${state.batch.completed} of ${state.batch.requested}…`;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          state = await refreshState();
+        }
+        renderPendingQueue(state.pending_captures);
+        statusText.textContent = state.batch.error
+          ? `Batch stopped: ${state.batch.error}`
+          : "Batch captured. Select each photo and label the face that landed.";
       } catch (error) {
         statusText.textContent = error.message;
-        captureButton.disabled = false;
+        try {
+          await refreshState();
+        } catch (refreshError) {
+          statusText.textContent = `${error.message}; ${refreshError.message}`;
+        }
       }
     });
     discardButton.addEventListener("click", async () => {
@@ -303,7 +380,7 @@ _PAGE = """<!doctype html>
           method: "POST",
           body: JSON.stringify({ capture_id: captureId })
         });
-        showPending(null);
+        await refreshState();
         statusText.textContent = "Photo discarded.";
       } catch (error) {
         statusText.textContent = error.message;
@@ -314,6 +391,9 @@ _PAGE = """<!doctype html>
 </body>
 </html>
 """
+
+MAX_BATCH_ROLLS = 100
+MAX_WARMUP_FRAMES = 300
 
 
 class PendingCaptureError(RuntimeError):
@@ -332,6 +412,7 @@ class TemplateCaptureService:
         pulse_seconds: float = 0.25,
         settle_seconds: float = 0.0,
         pause: Optional[Callable[[float], None]] = None,
+        warmup_frames: int = 0,
     ) -> None:
         if first_face not in (0, 1):
             raise ValueError("first_face must be 0 or 1")
@@ -339,6 +420,12 @@ class TemplateCaptureService:
             raise ValueError("pulse_seconds must be greater than 0")
         if settle_seconds < 0:
             raise ValueError("settle_seconds must be greater than or equal to 0")
+        if (
+            not isinstance(warmup_frames, int)
+            or isinstance(warmup_frames, bool)
+            or not 0 <= warmup_frames <= MAX_WARMUP_FRAMES
+        ):
+            raise ValueError(f"warmup_frames must be between 0 and {MAX_WARMUP_FRAMES}")
         if (die_name is None) != (sides is None):
             raise ValueError("die_name and sides must be provided together")
 
@@ -353,10 +440,16 @@ class TemplateCaptureService:
         self.settle_seconds = settle_seconds
         self.pause = pause or time.sleep
         self._lock = threading.Lock()
+        self._capture_lock = threading.Lock()
         self._controller: Optional[MosfetPulseController] = None
-        self._temporary_directory = tempfile.TemporaryDirectory(prefix=".pending-", dir=self.templates_dir)
-        self._pending_id: Optional[str] = None
-        self._pending_path: Optional[Path] = None
+        self.warmup_frames = warmup_frames
+        self._batch_status: dict[str, object] = {
+            "running": False,
+            "requested": 0,
+            "completed": 0,
+            "error": None,
+        }
+        self._batch_thread: Optional[threading.Thread] = None
         if die_name is not None and sides is not None:
             self.configure(die_name, sides)
 
@@ -372,6 +465,10 @@ class TemplateCaptureService:
             raise PendingCaptureError("Select a die profile first.")
         return self.templates_dir / self.die_name
 
+    @property
+    def supports_warmup_frames(self) -> bool:
+        return isinstance(self.camera, OpenCVCamera)
+
     def configure(self, die_name: str, sides: int) -> dict[str, object]:
         if sides not in SUPPORTED_SIDES:
             raise ValueError(f"sides must be one of {SUPPORTED_SIDES}")
@@ -385,44 +482,140 @@ class TemplateCaptureService:
         ):
             raise ValueError("die_name must be a non-empty directory name without path separators")
 
-        with self._lock:
-            if self._pending_id is not None:
-                raise PendingCaptureError("Label or discard the current photo before changing die profiles.")
-            self.die_name = die_name
-            self.sides = sides
-            (self.templates_dir / die_name).mkdir(parents=True, exist_ok=True)
-            return self._state()
+        with self._capture_lock:
+            with self._lock:
+                if self._batch_status["running"]:
+                    raise PendingCaptureError("Wait for the current batch to finish before changing die profiles.")
+                self.die_name = die_name
+                self.sides = sides
+                (self.templates_dir / die_name).mkdir(parents=True, exist_ok=True)
+                return self._state()
 
-    def capture(self) -> str:
+    def capture(self, warmup_frames: Optional[int] = None) -> str:
+        frames = self._validated_warmup_frames(warmup_frames)
+        with self._capture_lock:
+            with self._lock:
+                if self._batch_status["running"]:
+                    raise PendingCaptureError("Wait for the current batch to finish before starting another capture.")
+            return self._capture_one_locked(frames)
+
+    def start_batch(self, count: int, warmup_frames: Optional[int] = None) -> dict[str, object]:
+        if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= MAX_BATCH_ROLLS:
+            raise ValueError(f"count must be between 1 and {MAX_BATCH_ROLLS}")
+        frames = self._validated_warmup_frames(warmup_frames)
+        with self._capture_lock:
+            with self._lock:
+                if self.die_name is None or self.sides is None:
+                    raise PendingCaptureError("Select a die profile before capturing.")
+                if self._batch_status["running"]:
+                    raise PendingCaptureError("A capture batch is already running.")
+                self._batch_status = {
+                    "running": True,
+                    "requested": count,
+                    "completed": 0,
+                    "error": None,
+                }
+                self._batch_thread = threading.Thread(
+                    target=self._run_batch,
+                    args=(count, frames),
+                    name="template-capture-batch",
+                    daemon=True,
+                )
+                self._batch_thread.start()
+                return self._state()
+
+    def _validated_warmup_frames(self, warmup_frames: Optional[int]) -> int:
+        frames = self.warmup_frames if warmup_frames is None else warmup_frames
+        if not isinstance(frames, int) or isinstance(frames, bool) or not 0 <= frames <= MAX_WARMUP_FRAMES:
+            raise ValueError(f"warmup_frames must be between 0 and {MAX_WARMUP_FRAMES}")
+        if frames and isinstance(self.camera, PicameraZeroCamera):
+            raise ValueError("warmup_frames is only supported by the USB camera")
+        return frames
+
+    def _capture_one(self, warmup_frames: int) -> str:
+        with self._capture_lock:
+            return self._capture_one_locked(warmup_frames)
+
+    def _capture_one_locked(self, warmup_frames: int) -> str:
         with self._lock:
             if self.die_name is None or self.sides is None:
                 raise PendingCaptureError("Select a die profile before capturing.")
-            if self._pending_id is not None:
-                raise PendingCaptureError("Label or discard the current photo before capturing another.")
-
+            profile_root = self.template_root
             if self._controller is None:
                 self._controller = MosfetPulseController(gpio_driver=self.gpio_driver)
-            self._controller.pulse_once(duration_seconds=self.pulse_seconds)
-            if self.settle_seconds > 0:
-                self.pause(self.settle_seconds)
+            controller = self._controller
 
-            capture_id = uuid4().hex
-            pending_path = Path(self._temporary_directory.name) / f"{capture_id}.jpg"
+        pending_directory = profile_root / ".pending"
+        pending_directory.mkdir(parents=True, exist_ok=True)
+        capture_id = f"{time.time_ns():020d}-{uuid4().hex}"
+        pending_path = pending_directory / f"{capture_id}.jpg"
+        staging_path = pending_directory / f".{capture_id}.part.jpg"
+        controller.pulse_once(duration_seconds=self.pulse_seconds)
+        if self.settle_seconds > 0:
+            self.pause(self.settle_seconds)
+        try:
+            capture_image(
+                str(pending_directory),
+                filename=staging_path.name,
+                camera=self.camera,
+                warmup_frames=warmup_frames,
+            )
+            staging_path.replace(pending_path)
+        except (RuntimeError, ValueError, OSError):
+            staging_path.unlink(missing_ok=True)
+            raise
+        return capture_id
+
+    def _run_batch(self, count: int, warmup_frames: int) -> None:
+        for _ in range(count):
             try:
-                capture_image(str(pending_path.parent), filename=pending_path.name, camera=self.camera)
-            except (RuntimeError, ValueError):
-                pending_path.unlink(missing_ok=True)
-                raise
-
-            self._pending_id = capture_id
-            self._pending_path = pending_path
-            return capture_id
+                self._capture_one(warmup_frames)
+            except (GPIOZeroError, RuntimeError, OSError, ValueError, PendingCaptureError) as exc:
+                with self._lock:
+                    self._batch_status["error"] = str(exc)
+                    self._batch_status["running"] = False
+                return
+            with self._lock:
+                self._batch_status["completed"] = int(self._batch_status["completed"]) + 1
+        with self._lock:
+            self._batch_status["running"] = False
 
     def read_pending_image(self, capture_id: str) -> bytes:
         with self._lock:
-            if capture_id != self._pending_id or self._pending_path is None:
+            pending_path = self._pending_path(capture_id)
+            if pending_path is None:
                 raise KeyError("Captured image not found.")
-            return self._pending_path.read_bytes()
+            return pending_path.read_bytes()
+
+    def _pending_directory(self) -> Path:
+        return self.template_root / ".pending"
+
+    def _pending_path(self, capture_id: str) -> Optional[Path]:
+        if (
+            len(capture_id) != 53
+            or not capture_id[:20].isdigit()
+            or capture_id[20] != "-"
+            or any(character not in "0123456789abcdef" for character in capture_id[21:])
+        ):
+            return None
+        pending_path = self._pending_directory() / f"{capture_id}.jpg"
+        return pending_path if pending_path.is_file() else None
+
+    def _pending_ids(self) -> list[str]:
+        pending_directory = self._pending_directory()
+        if not pending_directory.is_dir():
+            return []
+        captures = (
+            image_path.stem
+            for image_path in pending_directory.iterdir()
+            if image_path.is_file()
+            and image_path.suffix.lower() == ".jpg"
+            and len(image_path.stem) == 53
+            and image_path.stem[:20].isdigit()
+            and image_path.stem[20] == "-"
+            and all(character in "0123456789abcdef" for character in image_path.stem[21:])
+        )
+        return sorted(captures)
 
     def list_samples(self, face: int) -> list[str]:
         with self._lock:
@@ -467,7 +660,8 @@ class TemplateCaptureService:
                 raise PendingCaptureError("Select a die profile before labeling a photo.")
             if isinstance(face, bool) or face not in self.face_labels:
                 raise ValueError(f"face must be one of {self.face_labels}")
-            if capture_id != self._pending_id or self._pending_path is None:
+            pending_path = self._pending_path(capture_id)
+            if pending_path is None:
                 raise KeyError("Captured image not found.")
 
             face_directory = self.template_root / str(face)
@@ -477,18 +671,15 @@ class TemplateCaptureService:
                 sample_number += 1
             filename = f"sample-{sample_number:03d}.jpg"
             (face_directory / filename).parent.mkdir(parents=True, exist_ok=True)
-            self._pending_path.replace(face_directory / filename)
-            self._pending_id = None
-            self._pending_path = None
+            pending_path.replace(face_directory / filename)
             return f"{face}/{filename}", self._sample_counts()
 
     def discard(self, capture_id: str) -> None:
         with self._lock:
-            if capture_id != self._pending_id or self._pending_path is None:
+            pending_path = self._pending_path(capture_id)
+            if pending_path is None:
                 raise KeyError("Captured image not found.")
-            self._pending_path.unlink()
-            self._pending_id = None
-            self._pending_path = None
+            pending_path.unlink()
 
     def state(self) -> dict[str, object]:
         with self._lock:
@@ -500,8 +691,10 @@ class TemplateCaptureService:
             for path in self.templates_dir.iterdir()
             if path.is_dir() and not path.name.startswith(".")
         )
+        pending_ids = self._pending_ids() if self.die_name is not None else []
         return {
-            "capture_id": self._pending_id,
+            "capture_id": pending_ids[0] if pending_ids else None,
+            "pending_captures": pending_ids,
             "configured": self.die_name is not None and self.sides is not None,
             "die_names": die_names,
             "die_name": self.die_name,
@@ -509,6 +702,9 @@ class TemplateCaptureService:
             "first_face": self.first_face,
             "face_labels": self.face_labels,
             "counts": self._sample_counts(),
+            "batch": dict(self._batch_status),
+            "warmup_frames": self.warmup_frames,
+            "supports_warmup_frames": self.supports_warmup_frames,
         }
 
     def _sample_counts(self) -> dict[int, int]:
@@ -526,12 +722,13 @@ class TemplateCaptureService:
         }
 
     def close(self) -> None:
-        try:
-            if self._controller is not None:
-                self._controller.close()
-                self._controller = None
-        finally:
-            self._temporary_directory.cleanup()
+        if self._batch_thread is not None:
+            self._batch_thread.join()
+        with self._capture_lock:
+            with self._lock:
+                if self._controller is not None:
+                    self._controller.close()
+                    self._controller = None
 
 
 def _render_page() -> bytes:
@@ -667,6 +864,16 @@ def _handler_for(
                     return
 
                 payload = self._read_json()
+                if path == "/api/batch-capture":
+                    count = payload.get("count")
+                    warmup_frames = payload.get("warmup_frames")
+                    if not isinstance(count, int) or isinstance(count, bool):
+                        raise ValueError("count must be an integer.")
+                    if not isinstance(warmup_frames, int) or isinstance(warmup_frames, bool):
+                        raise ValueError("warmup_frames must be an integer.")
+                    self._send_json(202, service.start_batch(count, warmup_frames))
+                    return
+
                 if path == "/api/configure":
                     die_name = payload.get("die_name")
                     sides = payload.get("sides")
@@ -739,6 +946,9 @@ def main(args: Optional[Sequence[str]] = None) -> int:
     if not 1 <= parsed_args.port <= 65535:
         print("Error: port must be between 1 and 65535.", file=sys.stderr)
         return 2
+    if parsed_args.camera == "picamera" and parsed_args.warmup_frames:
+        print("Error: --warmup-frames is only supported by the USB camera.", file=sys.stderr)
+        return 2
 
     service: Optional[TemplateCaptureService] = None
     server: Optional[ThreadingHTTPServer] = None
@@ -756,6 +966,7 @@ def main(args: Optional[Sequence[str]] = None) -> int:
             camera=camera,
             pulse_seconds=parsed_args.pulse_seconds,
             settle_seconds=parsed_args.settle_seconds,
+            warmup_frames=parsed_args.warmup_frames,
         )
         access_token = secrets.token_urlsafe(24)
         server = ThreadingHTTPServer(

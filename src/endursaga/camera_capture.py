@@ -5,7 +5,7 @@ from typing import Literal, Optional, Protocol, Sequence
 
 
 class CameraProtocol(Protocol):
-    def capture(self, output_path: str) -> None:
+    def capture(self, output_path: str, warmup_frames: Optional[int] = None) -> None:
         ...
 
 
@@ -18,7 +18,9 @@ class PicameraZeroCamera:
     def __init__(self, camera: _PicameraZeroProtocol) -> None:
         self.camera = camera
 
-    def capture(self, output_path: str) -> None:
+    def capture(self, output_path: str, warmup_frames: Optional[int] = None) -> None:
+        if warmup_frames not in (None, 0):
+            raise ValueError("warmup_frames is only supported by the USB camera")
         self.camera.capture(output_path, use_video_port=False)
 
 
@@ -38,11 +40,15 @@ class OpenCVCamera:
         self.height = height
         self.warmup_frames = warmup_frames
 
-    def capture(self, output_path: str) -> None:
+    def capture(self, output_path: str, warmup_frames: Optional[int] = None) -> None:
         try:
             import cv2
         except ImportError as exc:
             raise RuntimeError("opencv-python-headless is required for USB camera captures") from exc
+
+        frames_to_discard = self.warmup_frames if warmup_frames is None else warmup_frames
+        if frames_to_discard < 0:
+            raise ValueError("warmup_frames must be greater than or equal to 0")
 
         camera = cv2.VideoCapture(self.device_index)
         try:
@@ -52,7 +58,7 @@ class OpenCVCamera:
             camera.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             camera.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
 
-            for _ in range(self.warmup_frames):
+            for _ in range(frames_to_discard):
                 warmed_up, _ = camera.read()
                 if not warmed_up:
                     raise RuntimeError(f"Could not warm up USB camera device {self.device_index}")
@@ -89,7 +95,12 @@ def create_camera(
     raise ValueError(f"Unsupported camera type: {camera_type}")
 
 
-def capture_image(output_dir: str, filename: str = "capture.jpg", camera: Optional[CameraProtocol] = None) -> Path:
+def capture_image(
+    output_dir: str,
+    filename: str = "capture.jpg",
+    camera: Optional[CameraProtocol] = None,
+    warmup_frames: Optional[int] = None,
+) -> Path:
     if not output_dir or not output_dir.strip():
         raise ValueError("output_dir must be a non-empty string")
 
@@ -101,7 +112,10 @@ def capture_image(output_dir: str, filename: str = "capture.jpg", camera: Option
     if camera is None:
         camera = create_camera()
 
-    camera.capture(str(image_path))
+    if warmup_frames is None:
+        camera.capture(str(image_path))
+    else:
+        camera.capture(str(image_path), warmup_frames=warmup_frames)
     return image_path
 
 

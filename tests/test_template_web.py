@@ -6,7 +6,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from endursaga.template_web import (
     PendingCaptureError,
@@ -16,7 +16,11 @@ from endursaga.template_web import (
 
 
 class FakeCamera:
-    def capture(self, output_path: str) -> None:
+    def __init__(self):
+        self.warmup_frames = []
+
+    def capture(self, output_path: str, warmup_frames=None) -> None:
+        self.warmup_frames.append(warmup_frames)
         Path(output_path).write_bytes(b"fake-image")
 
 
@@ -65,7 +69,7 @@ class TemplateCaptureServiceTests(unittest.TestCase):
         events = []
 
         class RecordingCamera:
-            def capture(self, output_path: str) -> None:
+            def capture(self, output_path: str, warmup_frames=None) -> None:
                 events.append("capture")
                 Path(output_path).write_bytes(b"fake-image")
 
@@ -96,15 +100,75 @@ class TemplateCaptureServiceTests(unittest.TestCase):
         self.controller_class.return_value.pulse_once.assert_called_once_with(duration_seconds=0.25)
         pause.assert_not_called()
 
-    def test_prevents_another_roll_until_pending_image_is_labeled_or_discarded(self):
+    def test_keeps_multiple_pending_photos_until_each_is_labeled_or_discarded(self):
+        capture_ids = [self.service.capture(), self.service.capture()]
+
+        self.assertEqual(self.service.state()["pending_captures"], capture_ids)
+        self.service.discard(capture_ids[0])
+        self.service.save(capture_ids[1], 4)
+
+        self.assertEqual(self.service.state()["pending_captures"], [])
+        self.controller_class.return_value.pulse_once.assert_has_calls([
+            call(duration_seconds=0.25),
+            call(duration_seconds=0.25),
+        ])
+
+    def test_batch_capture_queues_photos_and_applies_warmup_setting(self):
+        state = self.service.start_batch(3, warmup_frames=12)
+        self.assertTrue(state["batch"]["running"])
+        self.service._batch_thread.join(timeout=2)
+
+        final_state = self.service.state()
+        self.assertFalse(final_state["batch"]["running"])
+        self.assertEqual(final_state["batch"]["completed"], 3)
+        self.assertEqual(len(final_state["pending_captures"]), 3)
+        self.assertEqual(self.service.camera.warmup_frames, [12, 12, 12])
+        self.controller_class.return_value.pulse_once.assert_has_calls(
+            [call(duration_seconds=0.25)] * 3
+        )
+
+    def test_pending_batch_photos_survive_service_restart(self):
         capture_id = self.service.capture()
+        self.service.close()
+        restarted_service = TemplateCaptureService(
+            self.temporary_directory.name,
+            "d4-caltrop",
+            4,
+            1,
+            FakeCamera(),
+        )
+        try:
+            self.assertEqual(restarted_service.state()["pending_captures"], [capture_id])
+            self.assertEqual(restarted_service.read_pending_image(capture_id), b"fake-image")
+        finally:
+            restarted_service.close()
 
-        with self.assertRaises(PendingCaptureError):
-            self.service.capture()
+    def test_batch_capture_rejects_out_of_range_values(self):
+        with self.assertRaises(ValueError):
+            self.service.start_batch(0)
+        with self.assertRaises(ValueError):
+            self.service.start_batch(1, warmup_frames=301)
 
-        self.service.discard(capture_id)
-        self.assertIsNone(self.service.state()["capture_id"])
-        self.controller_class.return_value.pulse_once.assert_called_once_with(duration_seconds=0.25)
+    def test_batch_failure_keeps_successful_photos_and_reports_error(self):
+        class FailingCamera:
+            def __init__(self):
+                self.capture_count = 0
+
+            def capture(self, output_path: str, warmup_frames=None) -> None:
+                self.capture_count += 1
+                if self.capture_count == 2:
+                    raise RuntimeError("camera disconnected")
+                Path(output_path).write_bytes(b"fake-image")
+
+        self.service.camera = FailingCamera()
+        self.service.start_batch(3)
+        self.service._batch_thread.join(timeout=2)
+
+        state = self.service.state()
+        self.assertEqual(state["batch"]["completed"], 1)
+        self.assertEqual(state["batch"]["error"], "camera disconnected")
+        self.assertFalse(state["batch"]["running"])
+        self.assertEqual(len(state["pending_captures"]), 1)
 
     def test_rejects_invalid_face_and_unknown_capture(self):
         capture_id = self.service.capture()
@@ -186,6 +250,8 @@ class TemplateCaptureHttpTests(unittest.TestCase):
                         page = response.read().decode()
                     self.assertIn('id="die-select"', page)
                     self.assertIn('id="sides"', page)
+                    self.assertIn('id="roll-count"', page)
+                    self.assertIn('id="warmup-frames"', page)
 
                     configure_request = Request(
                         f"{base_url}/api/configure",
@@ -249,6 +315,23 @@ class TemplateCaptureHttpTests(unittest.TestCase):
                     with urlopen(sample_image_request) as response:
                         self.assertEqual(response.headers["Content-Type"], "image/jpeg")
                         self.assertEqual(response.read(), b"fake-image")
+
+                    batch_request = Request(
+                        f"{base_url}/api/batch-capture",
+                        data=json.dumps({"count": 2, "warmup_frames": 0}).encode(),
+                        method="POST",
+                        headers={
+                            "Authorization": "Bearer test-secret",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    with urlopen(batch_request) as response:
+                        batch_state = json.loads(response.read())
+                        self.assertEqual(response.status, 202)
+                    self.assertEqual(batch_state["batch"]["requested"], 2)
+                    service._batch_thread.join(timeout=2)
+                    self.assertEqual(service.state()["batch"]["completed"], 2)
+                    self.assertEqual(len(service.state()["pending_captures"]), 2)
                 finally:
                     server.shutdown()
                     server.server_close()

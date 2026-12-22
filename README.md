@@ -93,7 +93,9 @@ To roll, review each photo on another device, and label the face that actually l
 uv run endursaga-template-web --camera usb --device-index 0 --warmup-frames 45 --pulse-seconds 0.25
 ```
 
-On the other device, open `http://<raspberry-pi-ip>:8000` on the same trusted local network and enter the access token printed by the server. To find the Pi's local IP, run `hostname -I` on it. In the app, select an existing die profile or choose **Create a new die…**, then select its number of sides and click **Use this die**. Press **Roll and capture**, review the photo, then choose the face that landed; the sample is saved under `templates/<die-name>/<face>/`. You can discard a photo instead of labeling it. Click a face in **Saved samples** to view the images already collected for that face.
+On the other device, open `http://<raspberry-pi-ip>:8000` on the same trusted local network and enter the access token printed by the server. To find the Pi's local IP, run `hostname -I` on it. In the app, select an existing die profile or choose **Create a new die…**, then select its number of sides and click **Use this die**. Choose the number of rolls (1–100) and USB frames to discard before each photo (0–300), then press **Roll and capture batch**. Once the batch finishes, select each queued photo, review it, and choose the face that landed; labeled samples are saved under `templates/<die-name>/<face>/`. You can discard a photo instead of labeling it. Pending photos are stored in `templates/<die-name>/.pending/`, so they remain available after restarting the server. Click a face in **Saved samples** to view the images already collected for that face.
+
+The frame-wait control applies to the USB camera only; it is disabled for the Pi camera backend. A failed batch stops at the failed capture and keeps already captured photos available for review. Batch size is capped at 100 rolls per request.
 
 For unattended startup defaults, `--die-name` and `--sides` can optionally preselect a profile; otherwise choose both in the web app.
 
