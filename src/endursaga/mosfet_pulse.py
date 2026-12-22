@@ -16,7 +16,7 @@ class GPIOOutput(Protocol):
 
 
 class MosfetPulseController:
-    def __init__(self, gpio_driver: Optional[GPIOOutput] = None, pin: int = 18) -> None:
+    def __init__(self, gpio_driver: Optional[GPIOOutput] = None, pin: str = "GPIO17") -> None:
         self._gpiozero_device: Optional[OutputDevice] = None
         if gpio_driver is None:
             self._gpiozero_device = OutputDevice(pin=pin, active_high=True, initial_value=False)
@@ -76,7 +76,7 @@ def main(args: Optional[Sequence[str]] = None) -> int:
 
     controller: Optional[MosfetPulseController] = None
     try:
-        controller = MosfetPulseController(pin="GPIO17")
+        controller = MosfetPulseController()
         controller.run(
             parsed_args.pulse_count,
             duration_seconds=parsed_args.duration_seconds,

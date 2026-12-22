@@ -49,6 +49,7 @@ class TemplateCaptureServiceTests(unittest.TestCase):
         self.assertEqual(self.service.read_pending_image(capture_id), b"fake-image")
         self.assertEqual(self.service.state()["capture_id"], capture_id)
         self.assertEqual(self.service.state()["counts"], {1: 0, 2: 0, 3: 0, 4: 0})
+        self.controller_class.assert_called_once_with(gpio_driver=self.gpio_driver)
 
         saved_as, counts = self.service.save(capture_id, 3)
 

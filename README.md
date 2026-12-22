@@ -25,7 +25,7 @@ Run the MOSFET pulse command. The optional positional argument is the number of 
 uv run endursaga-mosfet-pulse 1
 ```
 
-The command uses GPIO17. The Python module can also be run directly with `uv run python -m endursaga.mosfet_pulse`, but Python may display a `runpy` warning because the package imports the module during initialization.
+All MOSFET control paths use GPIO17 by default. The Python module can also be run directly with `uv run python -m endursaga.mosfet_pulse`, but Python may display a `runpy` warning because the package imports the module during initialization.
 
 # ORB face templates
 
