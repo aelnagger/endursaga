@@ -77,7 +77,8 @@ class TemplateCaptureServiceTests(unittest.TestCase):
 
         self.assertEqual(events, ["pulse", ("settle", 0.5), "capture"])
 
-    def test_default_pulse_duration_is_quarter_second(self):
+    def test_default_pulse_duration_is_quarter_second_without_settle_delay(self):
+        pause = Mock()
         service = TemplateCaptureService(
             self.temporary_directory.name,
             "d4",
@@ -85,7 +86,7 @@ class TemplateCaptureServiceTests(unittest.TestCase):
             1,
             FakeCamera(),
             gpio_driver=self.gpio_driver,
-            settle_seconds=0,
+            pause=pause,
         )
         try:
             service.capture()
@@ -93,6 +94,7 @@ class TemplateCaptureServiceTests(unittest.TestCase):
             service.close()
 
         self.controller_class.return_value.pulse_once.assert_called_once_with(duration_seconds=0.25)
+        pause.assert_not_called()
 
     def test_prevents_another_roll_until_pending_image_is_labeled_or_discarded(self):
         capture_id = self.service.capture()

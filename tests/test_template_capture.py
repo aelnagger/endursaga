@@ -106,9 +106,10 @@ class TemplateCaptureTests(unittest.TestCase):
         controller.pulse_once.assert_called_once_with(duration_seconds=0.25)
         controller.close.assert_called_once_with()
 
-    def test_default_pulse_duration_is_quarter_second(self):
+    def test_default_pulse_duration_is_quarter_second_without_settle_delay(self):
         responses = iter(("", "1", "q"))
         controller = Mock()
+        pause = Mock()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch("endursaga.template_capture.MosfetPulseController", return_value=controller):
@@ -120,11 +121,11 @@ class TemplateCaptureTests(unittest.TestCase):
                     camera=FakeCamera(),
                     input_fn=lambda _: next(responses),
                     output_fn=Mock(),
-                    settle_seconds=0,
-                    pause=Mock(),
+                    pause=pause,
                 )
 
         controller.pulse_once.assert_called_once_with(duration_seconds=0.25)
+        pause.assert_not_called()
 
     def test_cli_selects_camera_and_warmup_configuration(self):
         camera = FakeCamera()

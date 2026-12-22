@@ -51,7 +51,7 @@ class MosfetPulseControllerTests(unittest.TestCase):
     def test_default_driver_uses_gpiozero_output_device(self, output_device_class):
         controller = MosfetPulseController()
 
-        output_device_class.assert_called_once_with(pin="gpio17", active_high=True, initial_value=False)
+        output_device_class.assert_called_once_with(pin="GPIO17", active_high=True, initial_value=False)
         controller.pulse_once(duration_seconds=0.2)
 
         output_device = output_device_class.return_value

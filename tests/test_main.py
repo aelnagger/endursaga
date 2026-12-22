@@ -22,6 +22,7 @@ class TrialRunnerTests(unittest.TestCase):
         controller_class.return_value.pulse_once.side_effect = lambda **kwargs: events.append("pulse")
         evaluator = Mock(side_effect=lambda path: events.append("evaluate") or 4)
         camera = FakeCamera(events)
+        pause = Mock(side_effect=lambda seconds: events.append("pause"))
 
         with tempfile.TemporaryDirectory() as output_dir:
             results = run_trials(
@@ -29,11 +30,12 @@ class TrialRunnerTests(unittest.TestCase):
                 evaluator=evaluator,
                 output_dir=output_dir,
                 camera=camera,
-                pause=lambda seconds: events.append("pause"),
+                pause=pause,
             )
 
         self.assertEqual(results, {1: 4, 2: 4})
-        self.assertEqual(events, ["pulse", "pause", "capture", "evaluate"] * 2)
+        self.assertEqual(events, ["pulse", "capture", "evaluate"] * 2)
+        pause.assert_not_called()
         self.assertEqual(
             controller_class.return_value.pulse_once.call_args_list,
             [call(duration_seconds=0.25), call(duration_seconds=0.25)],

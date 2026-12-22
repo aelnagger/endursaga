@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--settle-seconds",
         type=float,
-        default=1.0,
+        default=0.0,
         help="Delay between the pulse and image capture",
     )
     return parser
@@ -87,7 +87,7 @@ def capture_templates(
     output_fn: Optional[Callable[[str], None]] = None,
     gpio_driver: Optional[GPIOOutput] = None,
     pulse_seconds: float = 0.25,
-    settle_seconds: float = 1.0,
+    settle_seconds: float = 0.0,
     pause: Optional[Callable[[float], None]] = None,
 ) -> int:
     if sides not in SUPPORTED_SIDES:

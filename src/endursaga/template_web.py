@@ -330,7 +330,7 @@ class TemplateCaptureService:
         camera: CameraProtocol,
         gpio_driver: Optional[GPIOOutput] = None,
         pulse_seconds: float = 0.25,
-        settle_seconds: float = 1.0,
+        settle_seconds: float = 0.0,
         pause: Optional[Callable[[float], None]] = None,
     ) -> None:
         if first_face not in (0, 1):
@@ -730,7 +730,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device-index", type=int, default=0, help="USB camera device index (default: 0)")
     parser.add_argument("--warmup-frames", type=int, default=0, help="USB camera frames to discard before capture")
     parser.add_argument("--pulse-seconds", type=float, default=0.25, help="Duration of each GPIO pulse")
-    parser.add_argument("--settle-seconds", type=float, default=1.0, help="Delay between pulse and capture")
+    parser.add_argument("--settle-seconds", type=float, default=0.0, help="Delay between pulse and capture")
     return parser
 
 
