@@ -32,6 +32,7 @@ class TemplateCaptureServiceTests(unittest.TestCase):
         self.controller_class = self.controller_patcher.start()
         self.service = TemplateCaptureService(
             templates_dir=self.temporary_directory.name,
+            evaluation_dir=str(Path(self.temporary_directory.name) / "held-out"),
             die_name="d4-caltrop",
             sides=4,
             first_face=1,
@@ -113,6 +114,46 @@ class TemplateCaptureServiceTests(unittest.TestCase):
             call(duration_seconds=0.25),
         ])
 
+    def test_collection_modes_keep_pending_and_labeled_images_separate(self):
+        template_capture_id = self.service.capture()
+
+        evaluation_state = self.service.set_collection_mode("evaluation")
+        self.assertEqual(evaluation_state["pending_captures"], [])
+        evaluation_capture_id = self.service.capture()
+        self.assertEqual(
+            self.service.state()["pending_captures"],
+            [evaluation_capture_id],
+        )
+        self.service.save(evaluation_capture_id, 2)
+
+        held_out_sample = (
+            Path(self.temporary_directory.name)
+            / "held-out"
+            / "d4-caltrop"
+            / "2"
+            / "sample-001.jpg"
+        )
+        self.assertEqual(held_out_sample.read_bytes(), b"fake-image")
+        self.assertEqual(
+            self.service.state()["counts"],
+            {1: 0, 2: 1, 3: 0, 4: 0},
+        )
+
+        template_state = self.service.set_collection_mode("templates")
+        self.assertEqual(template_state["pending_captures"], [template_capture_id])
+        self.service.save(template_capture_id, 3)
+        template_sample = (
+            Path(self.temporary_directory.name)
+            / "d4-caltrop"
+            / "3"
+            / "sample-001.jpg"
+        )
+        self.assertEqual(template_sample.read_bytes(), b"fake-image")
+
+    def test_rejects_invalid_collection_mode(self):
+        with self.assertRaisesRegex(ValueError, "collection_mode"):
+            self.service.set_collection_mode("unknown")
+
     def test_batch_capture_queues_photos_and_applies_warmup_setting(self):
         state = self.service.start_batch(3, warmup_frames=12)
         self.assertTrue(state["batch"]["running"])
@@ -136,6 +177,7 @@ class TemplateCaptureServiceTests(unittest.TestCase):
             4,
             1,
             FakeCamera(),
+            evaluation_dir=str(Path(self.temporary_directory.name) / "held-out"),
         )
         try:
             self.assertEqual(restarted_service.state()["pending_captures"], [capture_id])
@@ -227,6 +269,7 @@ class TemplateCaptureHttpTests(unittest.TestCase):
             with patch("endursaga.template_web.MosfetPulseController") as controller_class:
                 service = TemplateCaptureService(
                     templates_dir=tmpdir,
+                    evaluation_dir=str(Path(tmpdir) / "held-out"),
                     die_name=None,
                     sides=None,
                     first_face=1,
@@ -250,6 +293,7 @@ class TemplateCaptureHttpTests(unittest.TestCase):
                         page = response.read().decode()
                     self.assertIn('id="die-select"', page)
                     self.assertIn('id="sides"', page)
+                    self.assertIn('id="collection-mode"', page)
                     self.assertIn('id="roll-count"', page)
                     self.assertIn('id="warmup-frames"', page)
 
@@ -315,6 +359,61 @@ class TemplateCaptureHttpTests(unittest.TestCase):
                     with urlopen(sample_image_request) as response:
                         self.assertEqual(response.headers["Content-Type"], "image/jpeg")
                         self.assertEqual(response.read(), b"fake-image")
+
+                    mode_request = Request(
+                        f"{base_url}/api/collection-mode",
+                        data=json.dumps({"collection_mode": "evaluation"}).encode(),
+                        method="POST",
+                        headers={
+                            "Authorization": "Bearer test-secret",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    with urlopen(mode_request) as response:
+                        mode_state = json.loads(response.read())
+                    self.assertEqual(mode_state["collection_mode"], "evaluation")
+
+                    evaluation_capture_request = Request(
+                        f"{base_url}/api/capture",
+                        data=b"",
+                        method="POST",
+                        headers={"Authorization": "Bearer test-secret"},
+                    )
+                    with urlopen(evaluation_capture_request) as response:
+                        evaluation_capture_id = json.loads(response.read())["capture_id"]
+                    evaluation_label_request = Request(
+                        f"{base_url}/api/label",
+                        data=json.dumps({
+                            "capture_id": evaluation_capture_id,
+                            "face": 3,
+                        }).encode(),
+                        method="POST",
+                        headers={
+                            "Authorization": "Bearer test-secret",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    with urlopen(evaluation_label_request):
+                        pass
+                    held_out_sample = (
+                        Path(tmpdir) / "held-out" / "d4-caltrop" / "3" / "sample-001.jpg"
+                    )
+                    self.assertEqual(held_out_sample.read_bytes(), b"fake-image")
+
+                    template_mode_request = Request(
+                        f"{base_url}/api/collection-mode",
+                        data=json.dumps({"collection_mode": "templates"}).encode(),
+                        method="POST",
+                        headers={
+                            "Authorization": "Bearer test-secret",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    with urlopen(template_mode_request) as response:
+                        self.assertEqual(
+                            json.loads(response.read())["collection_mode"],
+                            "templates",
+                        )
 
                     batch_request = Request(
                         f"{base_url}/api/batch-capture",

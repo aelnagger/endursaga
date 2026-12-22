@@ -29,7 +29,7 @@ _PAGE = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Endursaga template capture</title>
+  <title>Endursaga image capture</title>
   <style>
     body { font: 16px system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
     button, input, select { font: inherit; padding: .6rem .8rem; margin: .25rem; }
@@ -47,12 +47,19 @@ _PAGE = """<!doctype html>
   </style>
 </head>
 <body>
-  <h1>Remote template capture</h1>
-  <p>Connect with the access token printed by the server. Select an existing die or create a die profile, then choose its number of sides.</p>
+  <h1>Remote die image capture</h1>
+  <p>Connect with the access token printed by the server. Choose whether to collect training templates or held-out evaluation images, then select or create a die profile.</p>
   <label>Access token <input id="token" type="password" autocomplete="current-password"></label>
   <button id="connect">Connect</button>
   <p id="status" role="status"></p>
   <section id="configuration" hidden>
+    <h2>Collection mode</h2>
+    <label>Save images as
+      <select id="collection-mode">
+        <option value="templates">Training templates</option>
+        <option value="evaluation">Held-out evaluation images</option>
+      </select>
+    </label>
     <h2>Die profile</h2>
     <label>Die
       <select id="die-select">
@@ -93,7 +100,7 @@ _PAGE = """<!doctype html>
   <img id="preview" alt="Captured die preview" hidden>
   <h2 id="label-title" hidden>Which face landed?</h2>
   <div id="faces"></div>
-  <h2 id="counts-title" hidden>Saved samples (select a face to view its photos)</h2>
+  <h2 id="counts-title" hidden></h2>
   <ul id="counts"></ul>
   <section id="gallery" hidden>
     <h2 id="gallery-title"></h2>
@@ -103,6 +110,7 @@ _PAGE = """<!doctype html>
     const tokenInput = document.querySelector("#token");
     const statusText = document.querySelector("#status");
     const configuration = document.querySelector("#configuration");
+    const collectionModeSelect = document.querySelector("#collection-mode");
     const dieSelect = document.querySelector("#die-select");
     const newDieLabel = document.querySelector("#new-die-label");
     const newDieName = document.querySelector("#new-die-name");
@@ -181,6 +189,8 @@ _PAGE = """<!doctype html>
 
     function showConfiguration(state) {
       configuration.hidden = false;
+      collectionModeSelect.value = state.collection_mode;
+      collectionModeSelect.disabled = Boolean(state.batch.running);
       const currentSelection = dieSelect.value;
       const names = state.die_names;
       dieSelect.replaceChildren(new Option("Select a die", ""));
@@ -202,6 +212,9 @@ _PAGE = """<!doctype html>
         ? `Active profile: ${state.die_name} (d${state.sides})`
         : "";
       countsTitle.hidden = !state.configured;
+      countsTitle.textContent = state.collection_mode === "evaluation"
+        ? "Held-out images (select a face to view)"
+        : "Saved templates (select a face to view)";
       batchControls.hidden = !state.configured;
       captureButton.disabled = !state.configured || Boolean(state.batch.running);
       rollCount.disabled = Boolean(state.batch.running);
@@ -246,12 +259,16 @@ _PAGE = """<!doctype html>
       clearGallery();
       galleryFace = face;
       gallery.hidden = false;
-      galleryTitle.textContent = `Samples for face ${face}`;
+      galleryTitle.textContent = collectionModeSelect.value === "evaluation"
+        ? `Held-out images for face ${face}`
+        : `Templates for face ${face}`;
       statusText.textContent = "Loading saved samples…";
       try {
         const result = await api(`/api/samples?face=${encodeURIComponent(face)}`);
         if (result.samples.length === 0) {
-          sampleGallery.textContent = "No samples saved for this face yet.";
+          sampleGallery.textContent = collectionModeSelect.value === "evaluation"
+            ? "No evaluation images collected for this face yet."
+            : "No templates saved for this face yet.";
         }
         for (const sample of result.samples) {
           const response = await fetch(sample.url, {
@@ -319,6 +336,28 @@ _PAGE = """<!doctype html>
       statusText.textContent = `Using ${state.die_name} (d${state.sides}).`;
     }
 
+    async function changeCollectionMode() {
+      try {
+        const state = await api("/api/collection-mode", {
+          method: "POST",
+          body: JSON.stringify({ collection_mode: collectionModeSelect.value })
+        });
+        clearGallery();
+        showConfiguration(state);
+        renderPendingQueue(state.pending_captures);
+        statusText.textContent = state.collection_mode === "evaluation"
+          ? "Collecting held-out evaluation images. These are stored separately from training templates."
+          : "Collecting training templates.";
+      } catch (error) {
+        statusText.textContent = error.message;
+        try {
+          await refreshState();
+        } catch (refreshError) {
+          statusText.textContent = `${error.message}; ${refreshError.message}`;
+        }
+      }
+    }
+
     async function labelCapture(face) {
       try {
         statusText.textContent = "Saving sample…";
@@ -340,6 +379,7 @@ _PAGE = """<!doctype html>
     dieSelect.addEventListener("change", () => {
       newDieLabel.hidden = dieSelect.value !== "__new__";
     });
+    collectionModeSelect.addEventListener("change", changeCollectionMode);
     configureButton.addEventListener("click", async () => {
       try { await configureDie(); } catch (error) { statusText.textContent = error.message; }
     });
@@ -413,6 +453,7 @@ class TemplateCaptureService:
         settle_seconds: float = 0.0,
         pause: Optional[Callable[[float], None]] = None,
         warmup_frames: int = 0,
+        evaluation_dir: str = "evaluation/held-out",
     ) -> None:
         if first_face not in (0, 1):
             raise ValueError("first_face must be 0 or 1")
@@ -430,7 +471,11 @@ class TemplateCaptureService:
             raise ValueError("die_name and sides must be provided together")
 
         self.templates_dir = Path(templates_dir).expanduser().resolve()
+        self.evaluation_dir = Path(evaluation_dir).expanduser().resolve()
+        if self.templates_dir == self.evaluation_dir:
+            raise ValueError("evaluation_dir must be separate from templates_dir")
         self.templates_dir.mkdir(parents=True, exist_ok=True)
+        self.collection_mode = "templates"
         self.die_name: Optional[str] = None
         self.sides: Optional[int] = None
         self.first_face = first_face
@@ -460,10 +505,11 @@ class TemplateCaptureService:
         return list(range(self.first_face, self.first_face + self.sides))
 
     @property
-    def template_root(self) -> Path:
+    def collection_root(self) -> Path:
         if self.die_name is None:
             raise PendingCaptureError("Select a die profile first.")
-        return self.templates_dir / self.die_name
+        root = self.templates_dir if self.collection_mode == "templates" else self.evaluation_dir
+        return root / self.die_name
 
     @property
     def supports_warmup_frames(self) -> bool:
@@ -489,6 +535,20 @@ class TemplateCaptureService:
                 self.die_name = die_name
                 self.sides = sides
                 (self.templates_dir / die_name).mkdir(parents=True, exist_ok=True)
+                self.collection_root.mkdir(parents=True, exist_ok=True)
+                return self._state()
+
+    def set_collection_mode(self, collection_mode: str) -> dict[str, object]:
+        if collection_mode not in ("templates", "evaluation"):
+            raise ValueError("collection_mode must be 'templates' or 'evaluation'")
+
+        with self._capture_lock:
+            with self._lock:
+                if self._batch_status["running"]:
+                    raise PendingCaptureError("Wait for the current batch to finish before changing collection mode.")
+                self.collection_mode = collection_mode
+                if self.die_name is not None:
+                    self.collection_root.mkdir(parents=True, exist_ok=True)
                 return self._state()
 
     def capture(self, warmup_frames: Optional[int] = None) -> str:
@@ -540,7 +600,7 @@ class TemplateCaptureService:
         with self._lock:
             if self.die_name is None or self.sides is None:
                 raise PendingCaptureError("Select a die profile before capturing.")
-            profile_root = self.template_root
+            profile_root = self.collection_root
             if self._controller is None:
                 self._controller = MosfetPulseController(gpio_driver=self.gpio_driver)
             controller = self._controller
@@ -588,7 +648,7 @@ class TemplateCaptureService:
             return pending_path.read_bytes()
 
     def _pending_directory(self) -> Path:
-        return self.template_root / ".pending"
+        return self.collection_root / ".pending"
 
     def _pending_path(self, capture_id: str) -> Optional[Path]:
         if (
@@ -623,7 +683,7 @@ class TemplateCaptureService:
                 raise PendingCaptureError("Select a die profile first.")
             if isinstance(face, bool) or face not in self.face_labels:
                 raise ValueError(f"face must be one of {self.face_labels}")
-            face_directory = self.template_root / str(face)
+            face_directory = self.collection_root / str(face)
             if not face_directory.is_dir():
                 return []
             return sorted(
@@ -645,7 +705,7 @@ class TemplateCaptureService:
                 raise PendingCaptureError("Select a die profile first.")
             if isinstance(face, bool) or face not in self.face_labels:
                 raise ValueError(f"face must be one of {self.face_labels}")
-            face_directory = self.template_root / str(face)
+            face_directory = self.collection_root / str(face)
             image_path = face_directory / filename
             if (
                 not image_path.is_file()
@@ -664,7 +724,7 @@ class TemplateCaptureService:
             if pending_path is None:
                 raise KeyError("Captured image not found.")
 
-            face_directory = self.template_root / str(face)
+            face_directory = self.collection_root / str(face)
             face_directory.mkdir(parents=True, exist_ok=True)
             sample_number = 1
             while (face_directory / f"sample-{sample_number:03d}.jpg").exists():
@@ -699,6 +759,7 @@ class TemplateCaptureService:
             "die_names": die_names,
             "die_name": self.die_name,
             "sides": self.sides,
+            "collection_mode": self.collection_mode,
             "first_face": self.first_face,
             "face_labels": self.face_labels,
             "counts": self._sample_counts(),
@@ -713,10 +774,10 @@ class TemplateCaptureService:
         return {
             face: sum(
                 1
-                for image_path in (self.template_root / str(face)).iterdir()
+                for image_path in (self.collection_root / str(face)).iterdir()
                 if image_path.is_file() and image_path.suffix.lower() in IMAGE_SUFFIXES
             )
-            if (self.template_root / str(face)).is_dir()
+            if (self.collection_root / str(face)).is_dir()
             else 0
             for face in self.face_labels
         }
@@ -874,6 +935,13 @@ def _handler_for(
                     self._send_json(202, service.start_batch(count, warmup_frames))
                     return
 
+                if path == "/api/collection-mode":
+                    collection_mode = payload.get("collection_mode")
+                    if not isinstance(collection_mode, str):
+                        raise ValueError("collection_mode must be a string.")
+                    self._send_json(200, service.set_collection_mode(collection_mode))
+                    return
+
                 if path == "/api/configure":
                     die_name = payload.get("die_name")
                     sides = payload.get("sides")
@@ -917,6 +985,11 @@ def _handler_for(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Serve a LAN web app for capturing labeled die templates")
     parser.add_argument("--templates-dir", default="templates", help="Root directory for die template sets")
+    parser.add_argument(
+        "--evaluation-dir",
+        default="evaluation/held-out",
+        help="Separate root directory for held-out evaluation images",
+    )
     parser.add_argument("--die-name", help="Optional die profile to select when the app starts")
     parser.add_argument("--sides", type=int, choices=SUPPORTED_SIDES, help="Optional sides count for the startup profile")
     parser.add_argument(
@@ -960,6 +1033,7 @@ def main(args: Optional[Sequence[str]] = None) -> int:
         )
         service = TemplateCaptureService(
             templates_dir=parsed_args.templates_dir,
+            evaluation_dir=parsed_args.evaluation_dir,
             die_name=parsed_args.die_name,
             sides=parsed_args.sides,
             first_face=parsed_args.first_face,
